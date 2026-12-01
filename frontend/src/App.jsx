@@ -212,9 +212,12 @@ function App() {
         return newCard;
       })
       .toSorted((a, b) => {
-        const indexOfA = manualSort[a.lane]?.indexOf(a.name) ?? -1;
-        const indexOfB = manualSort[b.lane]?.indexOf(b.name) ?? -1;
-        return indexOfA - indexOfB;
+        // A card with no saved position is new: it lands at the lane's end.
+        const position = (card) => {
+          const index = manualSort[card.lane]?.indexOf(card.name) ?? -1;
+          return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+        };
+        return position(a) - position(b);
       });
     batch(() => {
       if (refresh) {
