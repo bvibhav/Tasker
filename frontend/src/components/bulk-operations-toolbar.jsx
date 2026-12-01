@@ -107,8 +107,8 @@ export function BulkOperationsToolbar(props) {
     }
   }
 
-  function handleDelete() {
-    const confirmed = window.confirm(
+  async function handleDelete() {
+    const confirmed = await props.confirm(
       props.t()(props.selectedCount !== 1 ? 'bulk.deleteConfirm_plural' : 'bulk.deleteConfirm')
     );
     if (confirmed) {

@@ -1,5 +1,5 @@
-import { createSignal, createEffect } from "solid-js";
-import { clickOutside, handleKeyDown } from "../utils";
+import { createSignal, createEffect, onCleanup, onMount, Show } from "solid-js";
+import { handleKeyDown } from "../utils";
 
 /**
  *
@@ -42,33 +42,43 @@ export function Menu(props) {
 		props.onClose();
 	}
 
+	onMount(() => {
+		const dismiss = event => {
+			if (props.open && !menuRef?.contains(event.target)) close();
+		};
+		document.addEventListener("pointerdown", dismiss);
+		onCleanup(() => document.removeEventListener("pointerdown", dismiss));
+	});
+
 	createEffect(() => {
-		if (props.open) {
-			menuRef.children[0].focus();
-		}
+		if (!props.open) return;
+		const menu = menuRef;
+		const x = props.x ?? 0;
+		const y = props.y ?? 0;
+		queueMicrotask(() => {
+			if (!menu?.isConnected) return;
+			if (!menu.matches(":popover-open")) menu.showPopover();
+			menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 8))}px`;
+			menu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 8))}px`;
+			menu.firstElementChild?.focus();
+		});
 	});
 
 	return (
 		<Show when={props.open}>
 			<div
-				popover
+				popover="manual"
 				id={props.id}
 				ref={(el) => {
 					menuRef = el;
 				}}
 				class="popup"
-				use:clickOutside={close}
-				style={{
-					top: `${props.y}px`,
-					left: `${props.x}px`,
-				}}
 			>
 				<Show
 					when={confirmationPromptCb()}
 					fallback={props.options.map((option) => (
 						<button
 							type="button"
-							popoverTarget={option.popoverTarget}
 							onClick={() => handleOptionClick(option)}
 							onKeyDown={(e) =>
 								handleKeyDown(

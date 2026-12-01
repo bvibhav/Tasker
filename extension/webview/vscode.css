@@ -1,0 +1,106 @@
+:root {
+  --color-accent: var(--vscode-focusBorder);
+  --color-foreground: var(--vscode-editor-foreground);
+  --color-background-1: var(--vscode-editor-background);
+  --color-background-2: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --color-background-3: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --color-background-4: var(--vscode-input-background, var(--vscode-editor-background));
+  --color-alt-1: #a33d47;
+  --color-alt-2: #a45428;
+  --color-alt-3: #886519;
+  --color-alt-4: #6e614f;
+  --color-alt-5: #287b5a;
+  --color-alt-6: #7250a1;
+  --color-alt-7: #346ca4;
+}
+
+html, body, input, button, select {
+  font-family: var(--vscode-font-family);
+}
+
+body {
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.board-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.board-heading {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.board-message, .board-error {
+  padding: 12px 24px;
+}
+
+.board-message, .all-tickets__card small {
+  color: var(--vscode-descriptionForeground);
+}
+
+.board-error {
+  color: var(--vscode-errorForeground);
+}
+
+.app-header, .lane, .card, .dialog__body {
+  border-color: var(--vscode-contrastBorder, var(--vscode-panel-border, transparent));
+}
+
+:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.lane, .card) {
+  outline: 1px solid var(--vscode-contrastBorder);
+  outline-offset: -1px;
+}
+
+.tag {
+  color: white;
+}
+
+.all-tickets__card {
+  display: grid;
+  gap: 6px;
+  margin: 4px;
+  padding: 12px;
+  text-align: left;
+  color: var(--color-foreground);
+}
+
+.all-tickets__card:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.all-tickets .lane__header h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.all-tickets .lane__header span {
+  color: var(--vscode-descriptionForeground);
+  margin-left: 5px;
+}
+
+.popup {
+  position: fixed;
+}
+
+.board-notification {
+  position: fixed;
+  z-index: 1000;
+  right: 1rem;
+  bottom: 1rem;
+  max-width: min(28rem, calc(100% - 2rem));
+  background: var(--color-background-2);
+  border: 1px solid var(--vscode-panel-border);
+}
+
+.board-notification button {
+  margin-left: 8px;
+}

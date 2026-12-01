@@ -1,0 +1,6 @@
+**
+!dist/**
+!media/tasker.svg
+!package.json
+!README.md
+!LICENSE.txt

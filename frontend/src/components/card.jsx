@@ -1,4 +1,4 @@
-import { createMemo } from "solid-js";
+import { createMemo, For } from "solid-js";
 import { handleKeyDown } from "../utils";
 
 /**
@@ -25,6 +25,7 @@ export function Card(props) {
     }
     const [year, month, day] = props.dueDate.split('-')
     const dueDateLocalTime = new Date(year, month - 1, day);
+    if (Number.isNaN(dueDateLocalTime.getTime())) return '';
     const dueDateLocalTimeISO = dueDateLocalTime.toISOString().split('T')[0];
     const todayISO = new Date().toISOString().split('T')[0];
     if (dueDateLocalTimeISO === todayISO) {
@@ -48,7 +49,7 @@ export function Card(props) {
   return (
     <div
       role="button"
-      id={`card-${props.name}`}
+      id={props.id}
       class={`card ${props.disableDrag ? "card__drag-disabled" : ""} ${props.isSelected ? "card--selected" : ""}`}
       onKeyDown={(e) => {
         // Only handle Enter key, let arrow keys bubble up to board-level handler

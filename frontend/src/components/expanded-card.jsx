@@ -3,9 +3,11 @@ import {
   createSignal,
   onMount,
   createMemo,
+  For,
   onCleanup,
 } from "solid-js";
 import { api } from "../api";
+import { useHost } from "../host";
 import { Menu } from "./menu";
 import { handleKeyDown, clickOutside } from "../utils";
 import { makePersisted } from "@solid-primitives/storage";
@@ -33,6 +35,7 @@ import { addTagToContent, removeTagFromContent, setDueDateInContent, getDueDateF
  * @param {Function} props.t
  */
 function ExpandedCard(props) {
+  const host = useHost();
   const [isCardBeingRenamed, setIsCardBeingRenamed] = createSignal(false);
   const [newCardName, setNewCardName] = createSignal(null);
   const [isCreatingNewTag, setIsCreatingNewTag] = createSignal(null);
@@ -139,7 +142,7 @@ function ExpandedCard(props) {
   function uploadImage(file) {
     const formData = new FormData();
     formData.set("file", file);
-    return fetch(`${api}/image`, {
+    return host.request(`${api}/image`, {
       method: "POST",
       mode: "cors",
       body: formData,
@@ -147,13 +150,14 @@ function ExpandedCard(props) {
     .then((res) => res.text())
     .then((imageName) => {
       handleEditorOnChange();
-      return `${api}/image/${imageName}`;
+      return host.imageUrl?.(imageName) ?? `${api}/image/${imageName}`;
     })
   }
 
   function handleEditorOnChange(e) {
     // Prevent update when opening dialog
     if (
+      e?.target.closest?.('label[for^="mode-toggle-"]') ||
       e?.target.name?.includes("mode-toggle") ||
       e?.target.class?.includes("iconRichText") ||
       e?.target.title?.includes("mode")
@@ -235,7 +239,6 @@ function ExpandedCard(props) {
           {
             label: props.t()('expandedCard.changeColor'),
             onClick: handleChangeColorOptionClick,
-            popoverTarget: "tag-color-menu",
           },
           { label: props.t()('expandedCard.deleteTag'), onClick: () => deleteTag(clickedTag()?.name) },
         ]
@@ -268,6 +271,8 @@ function ExpandedCard(props) {
       }
     );
     setEditor(newEditor);
+    const disconnect = host.observeEditor?.(editorContainerRef);
+    if (disconnect) onCleanup(disconnect);
     const toolbarEndGroupNodes = [
       ...editorContainerRef.childNodes[0].childNodes[1].childNodes[0]
         .childNodes[1].childNodes[0].childNodes,
@@ -275,6 +280,14 @@ function ExpandedCard(props) {
     const modeBtns = toolbarEndGroupNodes.filter((node) => node.title);
     setModeBtns(modeBtns);
   });
+
+  if (host.onRefresh) {
+    createEffect(() => {
+      const current = editor();
+      const content = props.content;
+      if (current && current.content !== content) current.content = content;
+    });
+  }
 
   function handleClickEditorMode(e) {
     setMode(e.currentTarget.title);
@@ -430,7 +443,7 @@ function ExpandedCard(props) {
                         "background-color": tag.backgroundColor,
                       }}
                       role="button"
-                      popoverTarget="tag-menu"
+                      aria-controls="tag-menu"
                       onClick={(e) => handleTagClick(e, tag)}
                       onKeyDown={(e) =>
                         handleKeyDown(e, () => handleTagClick(e, tag))
@@ -461,6 +474,7 @@ function ExpandedCard(props) {
                 ref={(el) => {
                   editorContainerRef = el;
                 }}
+                onInput={handleEditorOnChange}
                 onKeyDown={handleEditorOnChange}
                 onClick={handleEditorOnChange}
               />
@@ -472,7 +486,7 @@ function ExpandedCard(props) {
             options={tagMenuOptions()}
             onClose={() => {
               setShowTagPopup(null);
-              setMenuCoordinates(null);
+              if (!showColorPopup()) setMenuCoordinates(null);
             }}
             x={menuCoordinates()?.x}
             y={menuCoordinates()?.y}

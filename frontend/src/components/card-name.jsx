@@ -60,7 +60,8 @@ export function CardName(props) {
 					type="button"
 					title={props.t()('cardName.showOptions')}
 					class="small"
-					popoverTarget={`${props.name}-card-options`}
+					aria-controls={`${props.name}-card-options`}
+					aria-expanded={showMenu()}
 					onClick={handleClickCardOptions}
 					onKeyDown={(e) =>
 						handleKeyDown(

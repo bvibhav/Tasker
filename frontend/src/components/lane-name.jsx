@@ -1,4 +1,5 @@
 import { createSignal, createMemo } from "solid-js";
+import { Portal } from "solid-js/web";
 import { Menu } from "./menu";
 import { getButtonCoordinates, handleKeyDown } from "../utils";
 import { IconPlusSm, IconEllipsisVertical } from '@stackoverflow/stacks-icons/icons'
@@ -77,7 +78,8 @@ export function LaneName(props) {
 					type="button"
 					title={props.t()('laneName.showOptions')}
 					class="small"
-					popoverTarget={`${props.name}-lane-options`}
+					aria-controls={`${props.name}-lane-options`}
+					aria-expanded={showMenu()}
 					onClick={handleOptionsBtnClick}
 					onKeyDown={(e) =>
 						handleKeyDown(e, () => handleOptionsBtnClick(e, true), handleCancel)

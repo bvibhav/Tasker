@@ -1,0 +1,127 @@
+{
+  "name": "tasker",
+  "displayName": "Tasker",
+  "description": "Offline Kanban boards backed by Markdown files.",
+  "version": "0.1.0",
+  "publisher": "tasker",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.96.0",
+    "node": ">=22"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/host/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Workspace boards are available after the workspace is trusted."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tasker",
+          "title": "Tasker",
+          "icon": "media/tasker.svg"
+        }
+      ]
+    },
+    "views": {
+      "tasker": [
+        {
+          "id": "tasker.boards",
+          "name": "Boards"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "tasker.openBoard",
+        "title": "Open Board",
+        "category": "Tasker"
+      },
+      {
+        "command": "tasker.allTickets",
+        "title": "All Tickets",
+        "category": "Tasker"
+      },
+      {
+        "command": "tasker.quickCapture",
+        "title": "Quick Capture",
+        "category": "Tasker",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tasker.addBoard",
+        "title": "Add Existing Board",
+        "category": "Tasker",
+        "icon": "$(folder-opened)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tasker.quickCapture",
+          "when": "view == tasker.boards",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tasker.addBoard",
+          "when": "view == tasker.boards",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Tasker",
+      "properties": {
+        "tasker.boards": {
+          "type": "array",
+          "scope": "application",
+          "default": [],
+          "description": "Additional boards, available across VS Code windows.",
+          "items": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Absolute path to the board's lane directories."
+              },
+              "name": {
+                "type": "string",
+                "description": "Display name for the board."
+              },
+              "legacyConfig": {
+                "type": "string",
+                "description": "Absolute path to the Tasks.md config directory."
+              },
+              "legacyBoardPath": {
+                "type": "string",
+                "description": "Original Tasks.md board path within the tasks directory, such as /Backlog. Leave blank for the root board."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && npm --prefix ../frontend run build -- --config ../extension/vite.config.mjs && node copy-notices.mjs",
+    "package": "vsce package --no-dependencies --no-rewrite-relative-links --allow-missing-repository",
+    "vscode:prepublish": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.96.0",
+    "@vscode/vsce": "^3.9.2",
+    "typescript": "~5.7.3"
+  }
+}

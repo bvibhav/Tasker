@@ -16,18 +16,25 @@ import { handleKeyDown, clickOutside } from "../utils";
  */
 export function NameInput(props) {
 	let inputRef;
+	let confirming = false;
 
 	onMount(() => {
 		inputRef.focus();
 		inputRef.setSelectionRange(0, props.value.length);
 	});
 
-	function handleConfirm() {
+	async function handleConfirm() {
+		if (confirming) return;
 		if (props.errorMsg || !props.value) {
 			props.onCancel();
 			return;
 		}
-		props.onConfirm();
+		confirming = true;
+		try {
+			await props.onConfirm();
+		} finally {
+			confirming = false;
+		}
 	}
 
 	function handleClick(e) {

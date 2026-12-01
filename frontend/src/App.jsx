@@ -3,6 +3,7 @@ import {
   For,
   Show,
   onMount,
+  onCleanup,
   createMemo,
   createEffect,
   createResource,
@@ -11,6 +12,7 @@ import {
 import ExpandedCard from "./components/expanded-card";
 import { debounce } from "@solid-primitives/scheduled";
 import { api } from "./api";
+import { useHost } from "./host";
 import { LaneName } from "./components/lane-name";
 import { NameInput } from "./components/name-input";
 import { Header } from "./components/header";
@@ -27,6 +29,8 @@ import { KeyboardNavigationDialog } from "./components/keyboard-navigation-dialo
 import { useI18n } from "./i18n";
 
 function App() {
+  const host = useHost();
+  const { request: fetch } = host;
   const [lanes, setLanes] = createSignal([]);
   const [cards, setCards] = createSignal([]);
   const [sort, setSort] = makePersisted(createSignal("none"), {
@@ -106,11 +110,18 @@ function App() {
 
   const selectedCard = createMemo(() => {
     const decodedCardName = decodeURIComponent(selectedCardName())
+    const lane = new URLSearchParams(location.search).get("lane");
     const card = cards().find(
-      (card) => `${card.name}.md` === decodedCardName
+      (card) => `${card.name}.md` === decodedCardName && (lane === null || card.lane === lane)
     );
     return card;
   });
+
+  function openCard(card) {
+    const duplicate = cards().some(other => other.name === card.name && other.lane !== card.lane);
+    const query = duplicate ? `?lane=${encodeURIComponent(card.lane)}` : "";
+    navigate(`${basePath()}${board()}/${encodeURIComponent(card.name)}.md${query}`);
+  }
 
   function fetchTitle() {
     if (!board()) {
@@ -128,7 +139,7 @@ function App() {
     return backgroundColor;
   }
 
-  async function fetchData() {
+  async function fetchData(refresh = false) {
     const resourcesReq = fetch(`${api}/resource${board()}`, {
       method: "GET",
       mode: "cors",
@@ -201,14 +212,23 @@ function App() {
         return newCard;
       })
       .toSorted((a, b) => {
-        const indexOfA = manualSort[a.lane]?.indexOf(a.name) || -1;
-        const indexOfB = manualSort[b.lane]?.indexOf(b.name) || -1;
+        const indexOfA = manualSort[a.lane]?.indexOf(a.name) ?? -1;
+        const indexOfB = manualSort[b.lane]?.indexOf(b.name) ?? -1;
         return indexOfA - indexOfB;
       });
     batch(() => {
-      setLanes(newLanes);
-      setCards(newCards);
-      setRenderUID(v7());
+      if (refresh) {
+        const previous = new Map(cards().map(card => [getCardKey(card), card]));
+        newCards = newCards.map(card => {
+          const old = previous.get(getCardKey(card));
+          return old && JSON.stringify(old) === JSON.stringify(card) ? old : card;
+        });
+      }
+      setLanes(current => current.length === newLanes.length && current.every((lane, i) => lane === newLanes[i])
+        ? current : newLanes);
+      setCards(current => current.length === newCards.length && current.every((card, i) => card === newCards[i])
+        ? current : newCards);
+      if (!refresh) setRenderUID(v7());
     });
   }
 
@@ -222,10 +242,7 @@ function App() {
     return colorIndex;
   }
 
-  const debounceChangeCardContent = debounce(
-    (newContent) => changeCardContent(newContent),
-    250
-  );
+  const saveEditorContent = (host.scheduleSave ?? debounce)(changeCardContent, 250);
 
   function updateTagColors(mapTagToColor) {
     return fetch(`${api}/tags${board()}`, {
@@ -236,19 +253,9 @@ function App() {
     });
   }
 
-  async function changeCardContent(newContent) {
-    const newCards = structuredClone(cards());
-    if (!selectedCard()) {
-      return;
-    }
-    const newCardIndex = structuredClone(
-      newCards.findIndex(
-        (card) =>
-          card.name === selectedCard().name && card.lane === selectedCard().lane
-      )
-    );
-    const newCard = newCards[newCardIndex];
-    newCard.content = newContent;
+  async function changeCardContent(newContent, card = selectedCard()) {
+    if (!card) return;
+    const newCard = { ...card, content: newContent };
     await fetch(
       `${api}/resource${board()}/${encodeURIComponent(newCard.lane)}/${encodeURIComponent(newCard.name)}.md`,
       {
@@ -290,12 +297,10 @@ function App() {
     newCard.lastUpdated = new Date().toISOString();
     const dueDateStringMatch = newCard.content.match(/\[due:(.*?)\]/);
     newCard.dueDate = dueDateStringMatch?.length ? dueDateStringMatch[1] : "";
-    newCards[newCardIndex] = newCard;
-    setCards(newCards);
+    setCards(current => current.map(card => getCardKey(card) === getCardKey(newCard) ? newCard : card));
     const localTagOptions = cardTagOptions.filter((tag) => !tagsOptions().some(remoteTag => remoteTag.name === tag.name))
     const allTagOptions = [...tagsOptions(), ...localTagOptions];
     setTagsOptions(allTagOptions);
-    navigate(`${basePath()}${board()}/${encodeURIComponent(newCard.name)}.md`);
   }
 
   // Use shared utility function for getting tags
@@ -345,7 +350,7 @@ function App() {
       mode: "cors",
     });
     const cardsWithoutDeletedCard = newCards.filter(
-      (cardToFind) => cardToFind.name !== card.name
+      cardToFind => getCardKey(cardToFind) !== getCardKey(card)
     );
     setCards(cardsWithoutDeletedCard);
   }
@@ -357,16 +362,12 @@ function App() {
     const targetIndex = targetLaneCards.length;
 
     handleCardsSortChange({
-      id: `card-${card.name}`,
+      id: `card-${getCardKey(card)}`,
       from: `lane-content-${card.lane}`,
       to: `lane-content-${newLane}`,
       index: targetIndex,
     });
 
-    // Keep focus on the moved card
-    setTimeout(() => {
-      document.getElementById(`card-${card.name}`)?.focus();
-    }, 50);
   }
 
   function moveCardInLane(card, direction) {
@@ -382,16 +383,12 @@ function App() {
     if (newIndex < 0 || newIndex >= laneCards.length) return;
 
     handleCardsSortChange({
-      id: `card-${card.name}`,
+      id: `card-${getCardKey(card)}`,
       from: `lane-content-${card.lane}`,
       to: `lane-content-${card.lane}`,
       index: newIndex,
     });
 
-    // Keep focus on the moved card
-    setTimeout(() => {
-      document.getElementById(`card-${card.name}`)?.focus();
-    }, 50);
   }
 
   async function createNewLane() {
@@ -408,8 +405,8 @@ function App() {
     setLaneBeingRenamedName(newName);
   }
 
-  function renameLane() {
-    fetch(`${api}/resource${board()}/${encodeURIComponent(laneBeingRenamedName())}`, {
+  async function renameLane() {
+    await fetch(`${api}/resource${board()}/${encodeURIComponent(laneBeingRenamedName())}`, {
       method: "PATCH",
       mode: "cors",
       headers: { "Content-Type": "application/json" },
@@ -488,9 +485,10 @@ function App() {
     });
   }
 
-  function handleOnSelectedCardNameChange(newName) {
-    renameCard(selectedCard().name, newName);
-    navigate(`${basePath()}${board()}/${encodeURIComponent(newName)}.md`);
+  async function handleOnSelectedCardNameChange(newName) {
+    const card = selectedCard();
+    await renameCard(card, newName);
+    openCard({ ...card, name: newName });
   }
 
   function handleDeleteCardsByLane(lane) {
@@ -645,12 +643,12 @@ function App() {
     // Keep selection to allow chaining operations
   }
 
-  function renameCard(oldName, newName) {
+  async function renameCard(card, newName) {
     const newCards = structuredClone(cards());
-    const newCardIndex = newCards.findIndex((card) => card.name === oldName);
+    const newCardIndex = newCards.findIndex(other => getCardKey(other) === getCardKey(card));
     const newCard = newCards[newCardIndex];
     const newCardNameWithoutSpaces = newName.trim();
-    fetch(`${api}/resource${board()}/${encodeURIComponent(newCard.lane)}/${encodeURIComponent(newCard.name)}.md`, {
+    await fetch(`${api}/resource${board()}/${encodeURIComponent(newCard.lane)}/${encodeURIComponent(newCard.name)}.md`, {
       method: "PATCH",
       mode: "cors",
       headers: { "Content-Type": "application/json" },
@@ -664,8 +662,9 @@ function App() {
     setCardBeingRenamed(null);
     // Restore focus to the renamed card
     setTimeout(() => {
-      setFocusedCardId(newCardNameWithoutSpaces);
-      document.getElementById(`card-${newCardNameWithoutSpaces}`)?.focus();
+      const key = getCardKey(newCard);
+      setFocusedCardId(key);
+      document.getElementById(`card-${key}`)?.focus();
     }, 50);
   }
 
@@ -683,13 +682,7 @@ function App() {
     };
     await updateTagColors(newTagColors);
     await fetchData();
-    const newCardIndex = structuredClone(
-      cards().findIndex(
-        (card) =>
-          card.name === selectedCard().name && card.lane === selectedCard().lane
-      )
-    );
-    navigate(`${basePath()}${board()}/${encodeURIComponent(cards()[newCardIndex].name)}.md`);
+
   }
 
   function validateName(newName, namesList) {
@@ -770,11 +763,9 @@ function App() {
   }
 
   onMount(() => {
-    const url = window.location.href;
-    if (!url.match(/\/$/)) {
-      window.location.replace(`${url}/`);
-    }
+    host.prepare?.();
     fetchData();
+    if (host.onRefresh) onCleanup(host.onRefresh(() => fetchData(true)));
   });
 
   createEffect(() => {
@@ -837,9 +828,10 @@ function App() {
   }
 
   function handleCardsSortChange(changedCard) {
-    const cardName = changedCard.id.slice("card-".length);
-    const oldIndex = cards().findIndex((card) => card.name === cardName);
-    const card = cards()[oldIndex];
+    const cardKey = changedCard.id.slice("card-".length);
+    const card = cards().find(card => getCardKey(card) === cardKey);
+    if (!card) return;
+    const cardName = card.name;
     const newCardLane = changedCard.to.slice("lane-content-".length);
     fetch(`${api}/resource${board()}/${encodeURIComponent(card.lane)}/${encodeURIComponent(cardName)}.md`, {
       method: "PATCH",
@@ -849,15 +841,15 @@ function App() {
         newPath: `${board()}/${newCardLane}/${cardName}.md`,
       }),
     });
-    card.lane = newCardLane;
+    const movedCard = { ...card, lane: newCardLane };
     const newCards = lanes().flatMap((lane) => {
       let laneCards = cards().filter(
-        (card) => card.lane === lane && card.name !== cardName
+        other => other.lane === lane && getCardKey(other) !== cardKey
       );
       if (lane === newCardLane) {
         laneCards = [
           ...laneCards.slice(0, changedCard.index),
-          card,
+          movedCard,
           ...laneCards.slice(changedCard.index),
         ];
       }
@@ -867,10 +859,9 @@ function App() {
 
     // Keep focus on the moved card so keyboard navigation works after
     // drag-and-drop and keyboard-based moves.
-    setFocusedCardId(cardName);
-    setTimeout(() => {
-      document.getElementById(`card-${cardName}`)?.focus();
-    }, 50);
+    const movedKey = getCardKey(movedCard);
+    setFocusedCardId(movedKey);
+    setTimeout(() => document.getElementById(`card-${movedKey}`)?.focus(), 50);
   }
 
   const disableCardsDrag = createMemo(() => sort() !== "none" || selectionMode());
@@ -901,8 +892,8 @@ function App() {
         const firstLaneCards = getCardsFromLane(firstLane);
         if (firstLaneCards.length > 0) {
           const firstCard = firstLaneCards[0];
-          setFocusedCardId(firstCard.name);
-          document.getElementById(`card-${firstCard.name}`)?.focus();
+          setFocusedCardId(getCardKey(firstCard));
+          document.getElementById(`card-${getCardKey(firstCard)}`)?.focus();
           setHasAutoFocusedFirstCard(true);
         }
       }, 100);
@@ -923,7 +914,7 @@ function App() {
     }
   })
 
-  function handleMainBoardKeyDown(e) {
+  async function handleMainBoardKeyDown(e) {
     // Don't interfere with input fields
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
       return;
@@ -948,7 +939,7 @@ function App() {
         e.preventDefault();
         if (focusedCardId()) {
           // Find the actual focused card and get cards in the same lane
-          const currentCard = cards().find(c => c.name === focusedCardId());
+          const currentCard = cards().find(c => getCardKey(c) === focusedCardId());
           if (currentCard) {
             // Alt+Down: Move card down in the lane
             if (e.altKey) {
@@ -956,11 +947,11 @@ function App() {
             } else {
               // Normal Down: Navigate to next card in lane
               const currentLaneCards = getCardsFromLane(currentCard.lane);
-              const currentIndexInLane = currentLaneCards.findIndex(c => c.name === focusedCardId());
+              const currentIndexInLane = currentLaneCards.findIndex(c => getCardKey(c) === focusedCardId());
               if (currentIndexInLane < currentLaneCards.length - 1) {
                 const nextCard = currentLaneCards[currentIndexInLane + 1];
-                setFocusedCardId(nextCard.name);
-                document.getElementById(`card-${nextCard.name}`)?.focus();
+                setFocusedCardId(getCardKey(nextCard));
+                document.getElementById(`card-${getCardKey(nextCard)}`)?.focus();
               }
             }
           }
@@ -970,15 +961,15 @@ function App() {
           const laneCards = getCardsFromLane(laneName);
           if (laneCards.length > 0) {
             const firstCard = laneCards[0];
-            setFocusedCardId(firstCard.name);
+            setFocusedCardId(getCardKey(firstCard));
             setFocusedLaneIndex(null);
-            document.getElementById(`card-${firstCard.name}`)?.focus();
+            document.getElementById(`card-${getCardKey(firstCard)}`)?.focus();
           }
         } else if (visibleCards.length > 0) {
           // If nothing focused, focus first card
           const firstCard = visibleCards[0];
-          setFocusedCardId(firstCard.name);
-          document.getElementById(`card-${firstCard.name}`)?.focus();
+          setFocusedCardId(getCardKey(firstCard));
+          document.getElementById(`card-${getCardKey(firstCard)}`)?.focus();
         }
         break;
 
@@ -987,7 +978,7 @@ function App() {
         e.preventDefault();
         if (focusedCardId()) {
           // Find the actual focused card and get cards in the same lane
-          const currentCard = cards().find(c => c.name === focusedCardId());
+          const currentCard = cards().find(c => getCardKey(c) === focusedCardId());
           if (currentCard) {
             // Alt+Up: Move card up in the lane
             if (e.altKey) {
@@ -995,11 +986,11 @@ function App() {
             } else {
               // Normal Up: Navigate to previous card in lane
               const currentLaneCards = getCardsFromLane(currentCard.lane);
-              const currentIndexInLane = currentLaneCards.findIndex(c => c.name === focusedCardId());
+              const currentIndexInLane = currentLaneCards.findIndex(c => getCardKey(c) === focusedCardId());
               if (currentIndexInLane > 0) {
                 const prevCard = currentLaneCards[currentIndexInLane - 1];
-                setFocusedCardId(prevCard.name);
-                document.getElementById(`card-${prevCard.name}`)?.focus();
+                setFocusedCardId(getCardKey(prevCard));
+                document.getElementById(`card-${getCardKey(prevCard)}`)?.focus();
               } else if (currentIndexInLane === 0) {
                 // From the first card in a lane, move focus to the lane itself
                 const laneIndex = lanes().indexOf(currentCard.lane);
@@ -1016,8 +1007,8 @@ function App() {
         } else if (visibleCards.length > 0) {
           // If nothing focused, focus first card
           const firstCard = visibleCards[0];
-          setFocusedCardId(firstCard.name);
-          document.getElementById(`card-${firstCard.name}`)?.focus();
+          setFocusedCardId(getCardKey(firstCard));
+          document.getElementById(`card-${getCardKey(firstCard)}`)?.focus();
         }
         break;
 
@@ -1026,7 +1017,7 @@ function App() {
         e.preventDefault();
         if (focusedCardId()) {
           // Find the actual focused card from all cards, not just visible filtered ones
-          const currentCard = cards().find(c => c.name === focusedCardId());
+          const currentCard = cards().find(c => getCardKey(c) === focusedCardId());
           if (currentCard) {
             const currentLaneIndex = lanes().indexOf(currentCard.lane);
 
@@ -1041,8 +1032,8 @@ function App() {
               for (let i = currentLaneIndex + 1; i < lanes().length; i++) {
                 const nextLaneCards = getCardsFromLane(lanes()[i]);
                 if (nextLaneCards.length > 0) {
-                  setFocusedCardId(nextLaneCards[0].name);
-                  document.getElementById(`card-${nextLaneCards[0].name}`)?.focus();
+                  setFocusedCardId(getCardKey(nextLaneCards[0]));
+                  document.getElementById(`card-${getCardKey(nextLaneCards[0])}`)?.focus();
                   break;
                 }
               }
@@ -1073,8 +1064,8 @@ function App() {
         } else if (visibleCards.length > 0) {
           // If nothing focused, focus first card
           const firstCard = visibleCards[0];
-          setFocusedCardId(firstCard.name);
-          document.getElementById(`card-${firstCard.name}`)?.focus();
+          setFocusedCardId(getCardKey(firstCard));
+          document.getElementById(`card-${getCardKey(firstCard)}`)?.focus();
         }
         break;
 
@@ -1083,7 +1074,7 @@ function App() {
         e.preventDefault();
         if (focusedCardId()) {
           // Find the actual focused card from all cards, not just visible filtered ones
-          const currentCard = cards().find(c => c.name === focusedCardId());
+          const currentCard = cards().find(c => getCardKey(c) === focusedCardId());
           if (currentCard) {
             const currentLaneIndex = lanes().indexOf(currentCard.lane);
 
@@ -1098,8 +1089,8 @@ function App() {
               for (let i = currentLaneIndex - 1; i >= 0; i--) {
                 const prevLaneCards = getCardsFromLane(lanes()[i]);
                 if (prevLaneCards.length > 0) {
-                  setFocusedCardId(prevLaneCards[0].name);
-                  document.getElementById(`card-${prevLaneCards[0].name}`)?.focus();
+                  setFocusedCardId(getCardKey(prevLaneCards[0]));
+                  document.getElementById(`card-${getCardKey(prevLaneCards[0])}`)?.focus();
                   break;
                 }
               }
@@ -1130,8 +1121,8 @@ function App() {
         } else if (visibleCards.length > 0) {
           // If nothing focused, focus first card
           const firstCard = visibleCards[0];
-          setFocusedCardId(firstCard.name);
-          document.getElementById(`card-${firstCard.name}`)?.focus();
+          setFocusedCardId(getCardKey(firstCard));
+          document.getElementById(`card-${getCardKey(firstCard)}`)?.focus();
         }
         break;
 
@@ -1139,9 +1130,9 @@ function App() {
       case 'e': // Edit card
         e.preventDefault();
         if (focusedCardId()) {
-          const card = cards().find(c => c.name === focusedCardId());
+          const card = cards().find(c => getCardKey(c) === focusedCardId());
           if (card) {
-            navigate(`${basePath()}${board()}/${card.name}.md`);
+            openCard(card);
           }
         }
         break;
@@ -1150,7 +1141,7 @@ function App() {
         e.preventDefault();
         if (lanes().length > 0) {
           const currentCard = focusedCardId()
-            ? cards().find(c => c.name === focusedCardId())
+            ? cards().find(c => getCardKey(c) === focusedCardId())
             : null;
           const targetLane = currentCard ? currentCard.lane : lanes()[0];
           createNewCard(targetLane);
@@ -1160,7 +1151,7 @@ function App() {
       case 'r': // Rename card
         e.preventDefault();
         if (focusedCardId()) {
-          const card = cards().find(c => c.name === focusedCardId());
+          const card = cards().find(c => getCardKey(c) === focusedCardId());
           if (card) {
             startRenamingCard(card);
           }
@@ -1170,11 +1161,11 @@ function App() {
       case 'd': // Delete card (with confirmation)
         e.preventDefault();
         if (focusedCardId()) {
-          const card = cards().find(c => c.name === focusedCardId());
-          if (card && confirm(`Delete card "${card.name}"?`)) {
+          const card = cards().find(c => getCardKey(c) === focusedCardId());
+          if (card && await host.confirm(`Delete card "${card.name}"?`)) {
             // Find cards in the same lane for next focus
             const currentLaneCards = getCardsFromLane(card.lane);
-            const currentIndexInLane = currentLaneCards.findIndex(c => c.name === focusedCardId());
+            const currentIndexInLane = currentLaneCards.findIndex(c => getCardKey(c) === focusedCardId());
 
             deleteCard(card);
 
@@ -1182,12 +1173,12 @@ function App() {
             setTimeout(() => {
               if (currentIndexInLane < currentLaneCards.length - 1) {
                 const nextCard = currentLaneCards[currentIndexInLane + 1];
-                setFocusedCardId(nextCard.name);
-                document.getElementById(`card-${nextCard.name}`)?.focus();
+                setFocusedCardId(getCardKey(nextCard));
+                document.getElementById(`card-${getCardKey(nextCard)}`)?.focus();
               } else if (currentIndexInLane > 0) {
                 const prevCard = currentLaneCards[currentIndexInLane - 1];
-                setFocusedCardId(prevCard.name);
-                document.getElementById(`card-${prevCard.name}`)?.focus();
+                setFocusedCardId(getCardKey(prevCard));
+                document.getElementById(`card-${getCardKey(prevCard)}`)?.focus();
               } else {
                 setFocusedCardId(null);
               }
@@ -1242,6 +1233,7 @@ function App() {
         <BulkOperationsToolbar
           selectedCount={selectedCards().size}
           onDelete={bulkDeleteCards}
+          confirm={host.confirm}
           onAddTags={bulkAddTags}
           onRemoveTags={bulkRemoveTags}
           onSetDueDate={bulkSetDueDate}
@@ -1303,6 +1295,7 @@ function App() {
                   <For each={getCardsFromLane(lane)}>
                     {(card) => (
                       <Card
+                        id={`card-${getCardKey(card)}`}
                         name={card.name}
                         tags={card.tags}
                         dueDate={card.dueDate}
@@ -1316,21 +1309,16 @@ function App() {
                           toggleCardSelection(getCardKey(card), isSelected)
                         }
                         onFocus={() => {
-                          setFocusedCardId(card.name);
+                          setFocusedCardId(getCardKey(card));
                           setFocusedLaneIndex(null);
                         }}
                         onClick={() => {
                           if (!selectionMode()) {
-                            let cardUrl = basePath();
-                            if (board()) {
-                              cardUrl += `${board()}`;
-                            }
-                            cardUrl += `/${encodeURIComponent(card.name)}.md`;
-                            navigate(cardUrl);
+                            openCard(card);
                           }
                         }}
                         headerSlot={
-                          cardBeingRenamed()?.name === card.name ? (
+                          cardBeingRenamed() && getCardKey(cardBeingRenamed()) === getCardKey(card) ? (
                             <NameInput
                               value={newCardName()}
                               errorMsg={validateName(
@@ -1338,27 +1326,25 @@ function App() {
                                 cards()
                                   .filter(
                                     (card) =>
-                                      card.name !== cardBeingRenamed()?.name
+                                      card.lane === cardBeingRenamed()?.lane && card.name !== cardBeingRenamed()?.name
                                   )
                                   .map((card) => card.name)
                               )}
                               onChange={(newValue) => setNewCardName(newValue)}
                               onConfirm={() =>
                                 renameCard(
-                                  cardBeingRenamed()?.name,
+                                  cardBeingRenamed(),
                                   newCardName()
                                 )
                               }
                               onCancel={() => {
-                                const cardName = cardBeingRenamed()?.name;
+                                const key = getCardKey(cardBeingRenamed());
                                 setNewCardName(null);
                                 setCardBeingRenamed(null);
                                 // Restore focus to the card
                                 setTimeout(() => {
-                                  if (cardName) {
-                                    setFocusedCardId(cardName);
-                                    document.getElementById(`card-${cardName}`)?.focus();
-                                  }
+                                  setFocusedCardId(key);
+                                  document.getElementById(`card-${key}`)?.focus();
                                 }, 50);
                               }}
                             />
@@ -1368,11 +1354,7 @@ function App() {
                               hasContent={!!card.content}
                               onRenameBtnClick={() => startRenamingCard(card)}
                               onDelete={() => deleteCard(card)}
-                              onClick={() =>
-                                navigate(
-                                  `${basePath()}${board()}/${encodeURIComponent(card.name)}.md`
-                                )
-                              }
+                              onClick={() => openCard(card)}
                               t={t}
                             />
                           )
@@ -1396,12 +1378,12 @@ function App() {
             tagsOptions={tagsOptions()}
             t={t}
             onClose={() => {
-              const cardName = selectedCard().name;
+              const key = getCardKey(selectedCard());
               navigate(`${basePath()}${board()}` || "/");
               // Restore focus to the card after navigation
               setTimeout(() => {
-                setFocusedCardId(cardName);
-                const cardElement = document.getElementById(`card-${cardName}`);
+                setFocusedCardId(key);
+                const cardElement = document.getElementById(`card-${key}`);
                 if (cardElement) {
                   cardElement.focus();
                   cardElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1409,7 +1391,7 @@ function App() {
               }, 50);
             }}
             onContentChange={(value) =>
-              debounceChangeCardContent(value, selectedCard().id)
+              saveEditorContent(value, selectedCard())
             }
             onTagColorChange={updateTagColorFromExpandedCard}
             onNameChange={handleOnSelectedCardNameChange}
@@ -1417,7 +1399,7 @@ function App() {
               validateName(
                 newName,
                 cards()
-                  .filter((card) => card.name !== selectedCard().name)
+                  .filter(card => card.lane === selectedCard().lane && card.name !== selectedCard().name)
                   .map((card) => card.name)
               )
             }
