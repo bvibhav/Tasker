@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { basename, isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import * as vscode from "vscode";
-import { assetRoot, Board, BoardStorage, isMissing, isTitle, legacyImages } from "./storage";
+import { assetRoot, Board, BoardStorage, isMissing, isTitle, legacyImages, listDirectories } from "./storage";
 
 type BoardSetting = { path: string; name?: string; legacyConfig?: string; legacyBoardPath?: string };
 type Ticket = { lane: string; name: string };
@@ -18,33 +19,109 @@ export function activate(context: vscode.ExtensionContext) {
   const treeChanged = new vscode.EventEmitter<void>();
   const dirtyBoards = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let boardList = Promise.resolve();
+  let disposed = false;
+  let watchedLibraries: string;
 
   function boardSettings() {
     return vscode.workspace.getConfiguration("tasker").get<BoardSetting[]>("boards", []);
   }
 
+  function libraryRoot() {
+    const configured = vscode.workspace.getConfiguration("tasker").get<string>("libraryPath")?.trim();
+    if (!configured) return vscode.Uri.joinPath(context.globalStorageUri, "boards");
+    const path = configured === "~" || /^~[/\\]/.test(configured)
+      ? join(homedir(), configured.slice(2))
+      : configured;
+    if (!isAbsolute(path)) {
+      throw new Error("Set tasker.libraryPath to an absolute folder path or a path starting with ~/.");
+    }
+    return vscode.Uri.file(resolve(path));
+  }
+
+  function workspaceFolders() {
+    return vscode.workspace.isTrusted ? vscode.workspace.workspaceFolders ?? [] : [];
+  }
+
+  function activeWorkspace() {
+    const folders = workspaceFolders();
+    const editor = vscode.window.activeTextEditor;
+    const active = editor && folders.length ? vscode.workspace.getWorkspaceFolder(editor.document.uri) : undefined;
+    return active ?? (folders.length === 1 ? folders[0] : undefined);
+  }
+
+  function workspaceLinks() {
+    return vscode.workspace.getConfiguration("tasker").get<Record<string, string>>("workspaceBoards") ?? {};
+  }
+
   function refreshBoards() {
+    boardList = boardList.then(discoverBoards).catch(error => {
+      if (!disposed) void vscode.window.showErrorMessage(`Tasker: ${messageOf(error)}`);
+    });
+    return boardList;
+  }
+
+  async function discoverBoards() {
+    if (disposed) return;
     const nextBoards = new Map<string, Board>();
     function add(root: vscode.Uri, name: string, extra: Partial<Board> = {}) {
       const id = root.toString();
       nextBoards.set(id, { id, name, root, ...extra });
     }
 
-    add(vscode.Uri.joinPath(context.globalStorageUri, "board"), "Global");
-    for (const folder of vscode.workspace.isTrusted ? vscode.workspace.workspaceFolders ?? [] : []) {
-      add(vscode.Uri.joinPath(folder.uri, ".tasker"), folder.name);
+    let library: vscode.Uri | undefined;
+    try {
+      library = libraryRoot();
+      const names = await listDirectories(library);
+      const personal = names.includes("Personal") ? "Personal"
+        : names.find(name => name.toLowerCase() === "personal") ?? "Personal";
+      add(vscode.Uri.joinPath(library, personal), personal);
+      for (const name of names.sort((a, b) => a.localeCompare(b))) {
+        add(vscode.Uri.joinPath(library, name), name);
+      }
+    } catch (error) {
+      if (!disposed) void vscode.window.showErrorMessage(`Tasker board library: ${messageOf(error)}`);
     }
+
+    // Keep boards created by older versions available in place.
+    const libraries = library ? [library] : [];
+    const oldLibrary = vscode.Uri.file(join(homedir(), "Tasker"));
+    if (oldLibrary.toString() !== library?.toString() && await directoryExists(oldLibrary)) {
+      libraries.push(oldLibrary);
+      for (const name of (await listDirectories(oldLibrary)).sort((a, b) => a.localeCompare(b))) {
+        const root = vscode.Uri.joinPath(oldLibrary, name);
+        const id = root.toString();
+        if (id !== library?.toString() && !nextBoards.has(id)) add(root, `${name} (legacy)`);
+      }
+    }
+
+    const formerBoards = [
+      { root: vscode.Uri.joinPath(context.globalStorageUri, "board"), name: "Global (legacy)" },
+      ...workspaceFolders().map(folder => ({
+        root: vscode.Uri.joinPath(folder.uri, ".tasker"),
+        name: `${folder.name} (legacy)`,
+      })),
+    ];
+    const existing = await Promise.all(formerBoards.map(async board => ({ ...board, exists: await directoryExists(board.root) })));
+    for (const { root, name, exists } of existing) {
+      if (exists && !nextBoards.has(root.toString())) add(root, name);
+    }
+
     for (const setting of boardSettings()) {
       if (!setting || typeof setting.path !== "string" || !isAbsolute(setting.path)) {
         continue;
       }
-      add(vscode.Uri.file(setting.path), setting.name || basename(setting.path), {
+      add(vscode.Uri.file(resolve(setting.path)), setting.name || basename(setting.path), {
         legacyConfig: setting.legacyConfig && isAbsolute(setting.legacyConfig)
           ? vscode.Uri.file(setting.legacyConfig) : undefined,
         legacyBoardPath: setting.legacyBoardPath,
       });
     }
 
+    const libraryIds = JSON.stringify(libraries.map(root => root.toString()));
+    if (disposed || (watchedLibraries === libraryIds && JSON.stringify([...boards]) === JSON.stringify([...nextBoards]))) {
+      return;
+    }
     for (const [id, entry] of panels) {
       if (id !== allTickets && JSON.stringify(boards.get(id)) !== JSON.stringify(nextBoards.get(id))) {
         entry.panel.dispose();
@@ -53,6 +130,9 @@ export function activate(context: vscode.ExtensionContext) {
     boards.clear();
     nextBoards.forEach((board, id) => boards.set(id, board));
     watchers.splice(0).forEach(watcher => watcher.dispose());
+    watchedLibraries = libraryIds;
+
+    for (const root of libraries) watch(root, "*", refreshBoards, true);
 
     for (const board of boards.values()) {
       watch(board.root, "**", uri => {
@@ -73,9 +153,18 @@ export function activate(context: vscode.ExtensionContext) {
     void panels.get(allTickets)?.panel.webview.postMessage({ type: "refresh" });
   }
 
-  function watch(root: vscode.Uri, pattern: string, listener: (uri: vscode.Uri) => void) {
-    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, pattern));
+  function watch(root: vscode.Uri, pattern: string, listener: (uri: vscode.Uri) => void, ignoreChanges = false) {
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, pattern), false, ignoreChanges);
     watchers.push(watcher, watcher.onDidCreate(listener), watcher.onDidChange(listener), watcher.onDidDelete(listener));
+  }
+
+  async function directoryExists(uri: vscode.Uri) {
+    try {
+      return (await vscode.workspace.fs.stat(uri)).type === vscode.FileType.Directory;
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw error;
+    }
   }
 
   function invalidate(id: string) {
@@ -111,7 +200,14 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   async function pickBoard(placeholder: string) {
-    const items = Array.from(boards.values(), board => ({
+    const workspace = activeWorkspace();
+    const linkedPath = workspace && workspaceLinks()[workspace.uri.toString()];
+    const linkedId = typeof linkedPath === "string" && isAbsolute(linkedPath)
+      ? vscode.Uri.file(resolve(linkedPath)).toString() : undefined;
+    const choices = [...boards.values()];
+    const linkedIndex = choices.findIndex(board => board.id === linkedId);
+    if (linkedIndex > 0) choices.unshift(...choices.splice(linkedIndex, 1));
+    const items = choices.map(board => ({
       label: board.name,
       description: board.root.fsPath,
       board,
@@ -262,6 +358,60 @@ export function activate(context: vscode.ExtensionContext) {
     void vscode.window.setStatusBarMessage(`Tasker: Created “${title.trim()}” in ${board.name}`, 4000);
   }
 
+  async function createBoard() {
+    const library = libraryRoot();
+    const name = (await vscode.window.showInputBox({
+      title: "Create Tasker Board",
+      prompt: `Enter a board name in ${library.fsPath}`,
+      validateInput: text => isTitle(text.trim()) ? undefined : "Enter a valid folder name.",
+    }))?.trim();
+    if (!name) return;
+
+    const root = vscode.Uri.joinPath(library, name);
+    if (await directoryExists(root)) {
+      throw new Error("A board with this name already exists in the library.");
+    }
+    await vscode.workspace.fs.createDirectory(root);
+    await refreshBoards();
+    openBoard(getBoard(root.toString()));
+  }
+
+  async function linkWorkspace() {
+    const folders = workspaceFolders();
+    if (!folders.length) {
+      void vscode.window.showInformationMessage("Open a trusted workspace folder to link it to a Tasker board.");
+      return;
+    }
+    const folder = activeWorkspace() ?? (await vscode.window.showQuickPick(
+      folders.map(folder => ({ label: folder.name, description: folder.uri.fsPath, folder })),
+      { placeHolder: "Choose a workspace folder to link" },
+    ))?.folder;
+    if (!folder) return;
+
+    const key = folder.uri.toString();
+    const links = workspaceLinks();
+    const choices = [...boards.values()].map(board => ({
+      label: board.name,
+      description: board.root.fsPath,
+      path: board.root.fsPath as string | undefined,
+    }));
+    if (Object.hasOwn(links, key)) {
+      choices.unshift({ label: "Unlink Workspace", description: "Show all boards when capturing a ticket", path: undefined });
+    }
+    const choice = await vscode.window.showQuickPick(choices, { placeHolder: `Choose a board for ${folder.name}` });
+    if (!choice) return;
+
+    const updated = { ...links };
+    if (choice.path) {
+      updated[key] = choice.path;
+    } else {
+      delete updated[key];
+    }
+    await vscode.workspace.getConfiguration("tasker").update("workspaceBoards", updated, vscode.ConfigurationTarget.Global);
+    const message = choice.path ? `Linked ${folder.name} to ${choice.label}` : `Unlinked ${folder.name}`;
+    void vscode.window.setStatusBarMessage(`Tasker: ${message}`, 4000);
+  }
+
   async function addBoard() {
     const selection = await vscode.window.showOpenDialog({
       canSelectFiles: false,
@@ -293,13 +443,14 @@ export function activate(context: vscode.ExtensionContext) {
     await vscode.workspace.getConfiguration("tasker").update(
       "boards", [...boardSettings(), setting], vscode.ConfigurationTarget.Global
     );
-    refreshBoards();
+    await refreshBoards();
     openBoard(getBoard(root.toString()));
   }
 
   function run(command: string, fn: (...args: string[]) => unknown) {
     return vscode.commands.registerCommand(command, async (...args: string[]) => {
       try {
+        await boardList;
         await fn(...args);
       } catch (error) {
         await vscode.window.showErrorMessage(`Tasker: ${messageOf(error)}`);
@@ -310,6 +461,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     treeChanged,
     { dispose: () => {
+      disposed = true;
       clearTimeout(timer);
       watchers.splice(0).forEach(watcher => watcher.dispose());
       panels.forEach(({ panel }) => panel.dispose());
@@ -317,13 +469,16 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders(refreshBoards),
     vscode.workspace.onDidGrantWorkspaceTrust(refreshBoards),
     vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration("tasker.boards")) {
-        refreshBoards();
+      if (event.affectsConfiguration("tasker.boards") || event.affectsConfiguration("tasker.libraryPath")) {
+        void refreshBoards();
       }
     }),
     vscode.window.registerTreeDataProvider("tasker.boards", {
       onDidChangeTreeData: treeChanged.event,
-      getChildren: () => [allTickets, ...boards.keys()],
+      getChildren: async () => {
+        await boardList;
+        return [allTickets, ...boards.keys()];
+      },
       getTreeItem: id => {
         const board = boards.get(id);
         const item = new vscode.TreeItem(board?.name ?? "All Tickets");
@@ -347,8 +502,10 @@ export function activate(context: vscode.ExtensionContext) {
     run("tasker.allTickets", () => openBoard()),
     run("tasker.quickCapture", quickCapture),
     run("tasker.addBoard", addBoard),
+    run("tasker.createBoard", createBoard),
+    run("tasker.linkWorkspace", linkWorkspace),
   );
-  refreshBoards();
+  void refreshBoards();
 }
 
 function webviewHtml(webview: vscode.Webview, dist: vscode.Uri): string {

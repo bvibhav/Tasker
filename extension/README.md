@@ -4,10 +4,20 @@ Tasker is an offline Kanban board for VS Code. Each lane is a folder and each ti
 
 ## Use Tasker
 
-- Open **Tasker** in the Activity Bar. **Global** is available across windows in the current VS Code profile. Each trusted workspace folder gets a board at `.tasker/`, created when its first lane is added.
-- Run **Tasker: Quick Capture** from the Command Palette to choose a board, select a lane, and enter a ticket title. An empty board starts with a **To do** lane.
-- Open **All Tickets** to search across the global, workspace, and registered boards, including completed tickets. Select a ticket to open it in its source board.
+- Open **Tasker** in the Activity Bar. **Personal** is available from the start and gets a folder when you add its first lane. Use **Tasker: Create Board** to add another board.
+- Run **Tasker: Quick Capture** to choose a board, select a lane, and enter a title. An empty board starts with a **To do** lane.
+- Open **All Tickets** to search across your library and registered boards, including completed tickets. Select a ticket to open it in its source board.
 - Tasker refreshes when ticket files change on disk. If you edit a ticket from two places at once, Tasker keeps the disk version and leaves the draft open so you can copy it.
+
+## Board library
+
+The board library contains regular folders and Markdown files. By default it lives in the `boards/` folder inside Tasker's VS Code extension storage. VS Code chooses the location for the current platform and profile. On macOS with the default profile, the library is at `~/Library/Application Support/Code/User/globalStorage/tasker.tasker/boards/`.
+
+Set `tasker.libraryPath` in VS Code user settings to use a custom library such as `~/Projects/Tasks`. A ticket there could live at `~/Projects/Tasks/Personal/To do/Book dentist.md`. Each visible subdirectory becomes a board. You can edit its files with any Markdown editor or keep the library in its own Git repo.
+
+**Tasker: Link Workspace to Board** puts the chosen board first in Quick Capture and Open Board for that workspace. Choose **Unlink Workspace** in the same command to remove the association. Links live in VS Code user settings, so you can relink after moving a workspace or board.
+
+Boards created in an earlier version remain available under their legacy names, including existing boards in `~/Tasker/`, the old profile-level Global board, and existing `.tasker/` folders in open workspaces. To move one into the library, move the whole board folder, including its hidden metadata and attachments, into a named subdirectory of the library.
 
 ## Open an existing Tasks.md board
 
@@ -44,7 +54,7 @@ git submodule update --init
 npm --prefix frontend ci
 npm --prefix extension ci
 npm --prefix extension run package
-code --install-extension extension/tasker-0.1.0.vsix
+code --install-extension extension/tasker-0.2.1.vsix
 ```
 
 You can also use **Extensions: Install from VSIX…** in VS Code. For development, run `npm --prefix extension run build` and launch an Extension Development Host with `code --extensionDevelopmentPath="$PWD/extension"`.

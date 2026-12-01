@@ -54,6 +54,12 @@ async function entries(uri: vscode.Uri, allowMissing = false): Promise<[string, 
   }
 }
 
+export async function listDirectories(root: vscode.Uri): Promise<string[]> {
+  return (await entries(root, true))
+    .filter(([name, type]) => type === vscode.FileType.Directory && !name.startsWith("."))
+    .map(([name]) => name);
+}
+
 async function readText(uri: vscode.Uri): Promise<string> {
   return decoder.decode(await fs.readFile(uri));
 }
@@ -92,10 +98,8 @@ export function legacyImages(board: Board): vscode.Uri | undefined {
 export class BoardStorage {
   constructor(readonly board: Board) {}
 
-  async listLanes(): Promise<string[]> {
-    return (await entries(this.board.root, true))
-      .filter(([name, type]) => type === vscode.FileType.Directory && !name.startsWith("."))
-      .map(([name]) => name);
+  listLanes(): Promise<string[]> {
+    return listDirectories(this.board.root);
   }
 
   async load() {

@@ -2,7 +2,7 @@
   "name": "tasker",
   "displayName": "Tasker",
   "description": "Offline Kanban boards backed by Markdown files.",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "publisher": "tasker",
   "license": "MIT",
   "engines": {
@@ -16,7 +16,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Workspace boards are available after the workspace is trusted."
+      "description": "Workspace links and existing workspace boards are available after the workspace is trusted."
     },
     "virtualWorkspaces": false
   },
@@ -60,6 +60,17 @@
         "title": "Add Existing Board",
         "category": "Tasker",
         "icon": "$(folder-opened)"
+      },
+      {
+        "command": "tasker.createBoard",
+        "title": "Create Board",
+        "category": "Tasker",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "tasker.linkWorkspace",
+        "title": "Link Workspace to Board",
+        "category": "Tasker"
       }
     ],
     "menus": {
@@ -70,15 +81,35 @@
           "group": "navigation@1"
         },
         {
-          "command": "tasker.addBoard",
+          "command": "tasker.createBoard",
           "when": "view == tasker.boards",
           "group": "navigation@2"
+        },
+        {
+          "command": "tasker.addBoard",
+          "when": "view == tasker.boards",
+          "group": "navigation@3"
         }
       ]
     },
     "configuration": {
       "title": "Tasker",
       "properties": {
+        "tasker.libraryPath": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "Override the board library with an absolute folder path or a path starting with ~/. Leave blank to use this VS Code profile's Tasker storage."
+        },
+        "tasker.workspaceBoards": {
+          "type": "object",
+          "scope": "application",
+          "default": {},
+          "description": "Optional links from workspace folder URIs to absolute board paths. Manage links with Tasker: Link Workspace to Board.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "tasker.boards": {
           "type": "array",
           "scope": "application",
