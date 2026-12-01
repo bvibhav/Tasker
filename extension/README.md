@@ -54,7 +54,7 @@ git submodule update --init
 npm --prefix frontend ci
 npm --prefix extension ci
 npm --prefix extension run package
-code --install-extension extension/tasker-0.2.2.vsix
+code --install-extension extension/tasker-0.2.3.vsix
 ```
 
 You can also use **Extensions: Install from VSIX…** in VS Code. For development, run `npm --prefix extension run build` and launch an Extension Development Host with `code --extensionDevelopmentPath="$PWD/extension"`.

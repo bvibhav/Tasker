@@ -2,7 +2,7 @@
   "name": "tasker",
   "displayName": "Tasker",
   "description": "Offline Kanban boards backed by Markdown files.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "tasker",
   "license": "MIT",
   "engines": {

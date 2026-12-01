@@ -14,7 +14,7 @@ select {
 
 html,
 body {
-  font-size: 16px !important;
+  font-size: var(--app-font-size, 16px) !important;
   line-height: 1.15 !important;
 }
 

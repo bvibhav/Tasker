@@ -1,4 +1,5 @@
 :root {
+  --app-font-size: var(--vscode-font-size, 13px);
   --color-accent: var(--vscode-focusBorder);
   --color-foreground: var(--vscode-editor-foreground);
   --color-background-1: var(--vscode-editor-background);
@@ -33,6 +34,10 @@ body {
   height: 100%;
 }
 
+.lanes {
+  gap: 20px;
+}
+
 .board-heading {
   margin: 0;
   font-size: 1rem;
@@ -53,6 +58,17 @@ body {
 
 .app-header, .lane, .card, .dialog__body {
   border-color: var(--vscode-contrastBorder, var(--vscode-panel-border, transparent));
+}
+
+.card {
+  font-size: 1rem;
+}
+
+.editor .ProseMirror,
+.editor .ProseMirror > pre.markdown,
+.editor .ProseMirror > pre.markdown > code,
+.editor .ProseMirror > pre.markdown .hljs-section {
+  font-size: var(--vscode-editor-font-size, 1rem);
 }
 
 :is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.lane, .card) {
@@ -78,7 +94,7 @@ body {
 }
 
 .all-tickets .lane__header h2 {
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 600;
 }
 
