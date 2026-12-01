@@ -2,7 +2,7 @@
   "name": "tasker",
   "displayName": "Tasker",
   "description": "Offline Kanban boards backed by Markdown files.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "tasker",
   "license": "MIT",
   "engines": {
@@ -71,10 +71,21 @@
         "command": "tasker.linkWorkspace",
         "title": "Link Workspace to Board",
         "category": "Tasker"
+      },
+      {
+        "command": "tasker.refresh",
+        "title": "Refresh",
+        "category": "Tasker",
+        "icon": "$(refresh)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "tasker.refresh",
+          "when": "view == tasker.boards",
+          "group": "navigation@0"
+        },
         {
           "command": "tasker.quickCapture",
           "when": "view == tasker.boards",

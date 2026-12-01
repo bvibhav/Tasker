@@ -6,22 +6,30 @@ import { assetRoot, Board, BoardStorage, isMissing, isTitle, legacyImages, listD
 
 type BoardSetting = { path: string; name?: string; legacyConfig?: string; legacyBoardPath?: string };
 type Ticket = { lane: string; name: string };
-type Panel = { panel: vscode.WebviewPanel; ticket?: Ticket; ready: boolean };
+type Panel = { panel: vscode.WebviewPanel; ticket?: Ticket; ready: boolean; refreshOnReveal?: boolean };
 
 const allTickets = "all";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+function sameBoard(previous: Board | undefined, next: Board | undefined): boolean {
+  return previous !== undefined && next !== undefined
+    && previous.id === next.id
+    && previous.name === next.name
+    && previous.legacyConfig?.toString() === next.legacyConfig?.toString()
+    && previous.legacyBoardPath === next.legacyBoardPath;
+}
 
 export function activate(context: vscode.ExtensionContext) {
   const boards = new Map<string, Board>();
   const panels = new Map<string, Panel>();
   const writes = new Map<string, Promise<unknown>>();
-  const watchers: vscode.Disposable[] = [];
+  const libraryWatchers = new Map<string, vscode.Disposable>();
+  const boardWatchers: vscode.Disposable[] = [];
   const treeChanged = new vscode.EventEmitter<void>();
   const dirtyBoards = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let boardList = Promise.resolve();
   let disposed = false;
-  let watchedLibraries: string;
 
   function boardSettings() {
     return vscode.workspace.getConfiguration("tasker").get<BoardSetting[]>("boards", []);
@@ -54,8 +62,17 @@ export function activate(context: vscode.ExtensionContext) {
     return vscode.workspace.getConfiguration("tasker").get<Record<string, string>>("workspaceBoards") ?? {};
   }
 
-  function refreshBoards() {
-    boardList = boardList.then(discoverBoards).catch(error => {
+  function refreshBoards(refreshPanels = false) {
+    boardList = boardList.then(async () => {
+      const changed = await discoverBoards();
+      if (disposed) return;
+      if (refreshPanels) {
+        await Promise.all([...panels.values()].map(postRefresh));
+      } else if (changed) {
+        const aggregate = panels.get(allTickets);
+        if (aggregate) void postRefresh(aggregate);
+      }
+    }).catch(error => {
       if (!disposed) void vscode.window.showErrorMessage(`Tasker: ${messageOf(error)}`);
     });
     return boardList;
@@ -118,24 +135,38 @@ export function activate(context: vscode.ExtensionContext) {
       });
     }
 
-    const libraryIds = JSON.stringify(libraries.map(root => root.toString()));
-    if (disposed || (watchedLibraries === libraryIds && JSON.stringify([...boards]) === JSON.stringify([...nextBoards]))) {
+    const libraryIds = new Set(libraries.map(root => root.toString()));
+    const sameLibraries = libraryWatchers.size === libraryIds.size && [...libraryIds].every(id => libraryWatchers.has(id));
+    const currentBoards = [...boards.values()];
+    const sameBoards = currentBoards.length === nextBoards.size
+      && [...nextBoards.values()].every((board, index) => sameBoard(currentBoards[index], board));
+    if (disposed || (sameLibraries && sameBoards)) {
       return;
     }
     for (const [id, entry] of panels) {
-      if (id !== allTickets && JSON.stringify(boards.get(id)) !== JSON.stringify(nextBoards.get(id))) {
+      if (id !== allTickets && !sameBoard(boards.get(id), nextBoards.get(id))) {
         entry.panel.dispose();
       }
     }
     boards.clear();
     nextBoards.forEach((board, id) => boards.set(id, board));
-    watchers.splice(0).forEach(watcher => watcher.dispose());
-    watchedLibraries = libraryIds;
+    // A board coming or going must not interrupt discovery for its library.
+    for (const [id, watcher] of libraryWatchers) {
+      if (!libraryIds.has(id)) {
+        watcher.dispose();
+        libraryWatchers.delete(id);
+      }
+    }
+    for (const root of libraries) {
+      const id = root.toString();
+      if (!libraryWatchers.has(id)) {
+        libraryWatchers.set(id, watch(root, "*", () => { void refreshBoards(); }, true));
+      }
+    }
 
-    for (const root of libraries) watch(root, "*", refreshBoards, true);
-
+    boardWatchers.splice(0).forEach(watcher => watcher.dispose());
     for (const board of boards.values()) {
-      watch(board.root, "**", uri => {
+      boardWatchers.push(watch(board.root, "**", uri => {
         const path = uri.path.slice(board.root.path.length + 1);
         const parts = path.split("/");
         if (path === ".tasker-tags.json" || path === ".tasker-sort.json" ||
@@ -143,19 +174,19 @@ export function activate(context: vscode.ExtensionContext) {
               (parts.length === 1 || (parts.length === 2 && path.endsWith(".md"))))) {
           invalidate(board.id);
         }
-      });
+      }));
       if (board.legacyConfig) {
-        watch(board.legacyConfig, "{sort,tags}.json", () => invalidate(board.id));
+        boardWatchers.push(watch(board.legacyConfig, "{sort,tags}.json", () => invalidate(board.id)));
       }
     }
 
     treeChanged.fire();
-    void panels.get(allTickets)?.panel.webview.postMessage({ type: "refresh" });
+    return true;
   }
 
   function watch(root: vscode.Uri, pattern: string, listener: (uri: vscode.Uri) => void, ignoreChanges = false) {
     const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, pattern), false, ignoreChanges);
-    watchers.push(watcher, watcher.onDidCreate(listener), watcher.onDidChange(listener), watcher.onDidDelete(listener));
+    return vscode.Disposable.from(watcher, watcher.onDidCreate(listener), watcher.onDidChange(listener), watcher.onDidDelete(listener));
   }
 
   async function directoryExists(uri: vscode.Uri) {
@@ -171,13 +202,19 @@ export function activate(context: vscode.ExtensionContext) {
     dirtyBoards.add(id);
     clearTimeout(timer);
     timer = setTimeout(() => {
-      for (const [key, { panel }] of panels) {
+      for (const [key, entry] of panels) {
         if (key === allTickets || dirtyBoards.has(key)) {
-          void panel.webview.postMessage({ type: "refresh" });
+          void postRefresh(entry);
         }
       }
       dirtyBoards.clear();
     }, 120);
+  }
+
+  function postRefresh(entry: Panel) {
+    // Hidden webviews can be suspended, so refresh again when they return.
+    entry.refreshOnReveal = !entry.panel.visible;
+    return entry.panel.webview.postMessage({ type: "refresh" });
   }
 
   function write<T>(id: string, operation: () => Promise<T>): Promise<T> {
@@ -254,8 +291,12 @@ export function activate(context: vscode.ExtensionContext) {
         await panel.webview.postMessage({ id: message.id, error: messageOf(error) });
       }
     });
+    const viewState = panel.onDidChangeViewState(({ webviewPanel }) => {
+      if (webviewPanel.visible && entry.refreshOnReveal) void postRefresh(entry);
+    });
     panel.onDidDispose(() => {
       messages.dispose();
+      viewState.dispose();
       panels.delete(id);
     });
     panel.webview.html = webviewHtml(panel.webview, dist);
@@ -458,22 +499,8 @@ export function activate(context: vscode.ExtensionContext) {
     });
   }
 
-  context.subscriptions.push(
-    treeChanged,
-    { dispose: () => {
-      disposed = true;
-      clearTimeout(timer);
-      watchers.splice(0).forEach(watcher => watcher.dispose());
-      panels.forEach(({ panel }) => panel.dispose());
-    } },
-    vscode.workspace.onDidChangeWorkspaceFolders(refreshBoards),
-    vscode.workspace.onDidGrantWorkspaceTrust(refreshBoards),
-    vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration("tasker.boards") || event.affectsConfiguration("tasker.libraryPath")) {
-        void refreshBoards();
-      }
-    }),
-    vscode.window.registerTreeDataProvider("tasker.boards", {
+  const boardsView = vscode.window.createTreeView<string>("tasker.boards", {
+    treeDataProvider: {
       onDidChangeTreeData: treeChanged.event,
       getChildren: async () => {
         await boardList;
@@ -492,7 +519,32 @@ export function activate(context: vscode.ExtensionContext) {
         };
         return item;
       },
-    } satisfies vscode.TreeDataProvider<string>),
+    },
+  });
+
+  context.subscriptions.push(
+    treeChanged,
+    boardsView,
+    { dispose: () => {
+      disposed = true;
+      clearTimeout(timer);
+      libraryWatchers.forEach(watcher => watcher.dispose());
+      boardWatchers.splice(0).forEach(watcher => watcher.dispose());
+      panels.forEach(({ panel }) => panel.dispose());
+    } },
+    boardsView.onDidChangeVisibility(({ visible }) => {
+      if (visible) void refreshBoards();
+    }),
+    vscode.window.onDidChangeWindowState(({ focused }) => {
+      if (focused) void refreshBoards();
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => { void refreshBoards(); }),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => { void refreshBoards(); }),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("tasker.boards") || event.affectsConfiguration("tasker.libraryPath")) {
+        void refreshBoards();
+      }
+    }),
     run("tasker.openBoard", async id => {
       const board = id ? getBoard(id) : await pickBoard("Choose a Tasker board");
       if (board) {
@@ -500,6 +552,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
     run("tasker.allTickets", () => openBoard()),
+    run("tasker.refresh", () => refreshBoards(true)),
     run("tasker.quickCapture", quickCapture),
     run("tasker.addBoard", addBoard),
     run("tasker.createBoard", createBoard),

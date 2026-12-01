@@ -7,7 +7,7 @@ Tasker is an offline Kanban board for VS Code. Each lane is a folder and each ti
 - Open **Tasker** in the Activity Bar. **Personal** is available from the start and gets a folder when you add its first lane. Use **Tasker: Create Board** to add another board.
 - Run **Tasker: Quick Capture** to choose a board, select a lane, and enter a title. An empty board starts with a **To do** lane.
 - Open **All Tickets** to search across your library and registered boards, including completed tickets. Select a ticket to open it in its source board.
-- Tasker refreshes when ticket files change on disk. If you edit a ticket from two places at once, Tasker keeps the disk version and leaves the draft open so you can copy it.
+- Tasker refreshes when boards or ticket files change on disk. Use the **Refresh** button in the Boards view or run **Tasker: Refresh** to rescan the library and update open boards. If you edit a ticket from two places at once, Tasker keeps the disk version and leaves the draft open so you can copy it.
 
 ## Board library
 
@@ -54,7 +54,7 @@ git submodule update --init
 npm --prefix frontend ci
 npm --prefix extension ci
 npm --prefix extension run package
-code --install-extension extension/tasker-0.2.1.vsix
+code --install-extension extension/tasker-0.2.2.vsix
 ```
 
 You can also use **Extensions: Install from VSIX…** in VS Code. For development, run `npm --prefix extension run build` and launch an Extension Development Host with `code --extensionDevelopmentPath="$PWD/extension"`.
